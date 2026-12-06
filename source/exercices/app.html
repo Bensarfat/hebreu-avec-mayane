@@ -375,16 +375,21 @@
   }
   .theme-actions {
     display: flex;
-    gap: 16px;
-    font-size: 12px;
-    margin-bottom: 22px;
+    gap: 8px;
+    margin: -4px 0 14px;
     flex-wrap: wrap;
   }
-  .theme-actions a {
-    color: var(--accent);
-    cursor: pointer;
-    text-decoration: underline;
-    text-decoration-style: dotted;
+  .theme-actions button {
+    font: inherit; font-size: 13px; font-weight: 700;
+    color: var(--accent); background: var(--paper);
+    border: 1px solid var(--accent-soft, var(--line)); border-radius: 999px;
+    padding: 7px 13px; cursor: pointer;
+  }
+  @media (hover: hover) { .theme-actions button:hover { background: var(--accent-tint); } }
+  .themes-grid { margin-bottom: 22px; }
+  @media (max-width: 480px) {
+    .theme-actions { display: grid; grid-template-columns: 1fr 1fr; }
+    .theme-actions button { padding: 8px 2px; font-size: 12px; white-space: nowrap; }
   }
   .review-info {
     background: var(--bg);
@@ -882,7 +887,7 @@
     .quiz-word.hebrew { font-size: 36px; }
     .answer-text { font-size: 22px; }
     .answer-text.hebrew { font-size: 26px; }
-    .themes-grid { grid-template-columns: 1fr 1fr; }
+    .themes-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
     .tab { padding: 10px 12px; font-size: 11px; letter-spacing: 0.5px; }
     .setup-card { padding: 20px 16px; }
     .mode-btn { min-width: 100px; padding: 12px 8px; }
@@ -1585,8 +1590,6 @@
     content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
   }
   .theme-chip .count { font-variant-numeric: tabular-nums; font-weight: 700; }
-  .theme-actions a { text-decoration: none; font-weight: 700; color: var(--accent); }
-  .theme-actions a:hover { text-decoration: underline; }
   .review-info { border-left: 0; background: var(--peach); color: var(--ink-soft); border-radius: var(--radius-sm); font-style: normal; }
 
   /* --- carte de quiz --- */
@@ -1844,6 +1847,10 @@
   }
   .flash-mode:hover { border-color: var(--accent); color: var(--accent); }
   .flash-mode.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  /* quiz : son auto (visible seulement si une voix hébraïque est disponible) */
+  .quiz-auto { display: none; }
+  .hps-on .quiz-auto { display: inline-flex; align-items: center; }
+  .quiz-auto-row { display: flex; justify-content: center; margin: 0 0 14px; }
   .flash-card.typed { cursor: default; user-select: text; gap: 14px; }
   .flash-card.typed:hover { border-color: var(--line); }
   .flash-ask { font-size: 13px; color: var(--muted); }
@@ -2002,14 +2009,15 @@
         </div>
 
         <h2 id="themes-label">④ Thèmes (choisis-en au moins un)</h2>
-        <div class="themes-grid" id="themes-grid"></div>
         <div class="theme-actions">
-          <a id="select-all">Tout sélectionner</a>
-          <a id="select-none">Tout désélectionner</a>
-          <a id="select-core">Thèmes de base</a>
-          <a id="select-advanced">Thèmes avancés</a>
+          <button type="button" id="select-all">Tout sélectionner</button>
+          <button type="button" id="select-none">Tout désélectionner</button>
+          <button type="button" id="select-core">Thèmes de base</button>
+          <button type="button" id="select-advanced">Thèmes avancés</button>
         </div>
+        <div class="themes-grid" id="themes-grid"></div>
 
+        <div class="quiz-auto-row"><button type="button" class="flash-mode quiz-auto" aria-pressed="false" title="Prononcer automatiquement le mot hébreu dès qu'il apparaît">🔊 Son auto</button></div>
         <button class="start-btn" id="start-btn">Commencer le quiz</button>
       </div>
     </div>
@@ -2041,6 +2049,7 @@
         <span class="score-item score-correct"><strong id="score-c">0</strong>justes</span>
         <span class="score-item score-wrong"><strong id="score-w">0</strong>faux</span>
         <span class="score-item"><strong id="score-t">0</strong>total</span>
+        <button type="button" class="flash-mode quiz-auto" aria-pressed="false" title="Prononcer automatiquement le mot hébreu dès qu'il apparaît">🔊 Son auto</button>
         <a class="reset-link" id="back-setup">← Réglages</a>
       </div>
     </div>
@@ -3598,12 +3607,25 @@ var HPS = (function () {
   /* formes d'un verbe à la 1re personne du singulier : présent (VERB_PRESENT ou CONJ), passé et futur (CONJ) */
   var CJ = null;
   function bare(t) { return String(t || '').replace(/[\u0591-\u05C7]/g, '').trim(); }
+  /* « לְהַפְסִיד בְּ », « לִרְכּוֹב עַל אוֹפַנַּיִם » : on cherche aussi le verbe seul (premier mot, s'il commence par ל) */
+  var VPB = null;
+  function keys(he, voc) {
+    var k = [bare(voc), bare(he)];
+    [voc, he].forEach(function (t) { var f = bare(String(t || '').trim().split(/\s+/)[0]); if (f && f.charAt(0) === 'ל' && k.indexOf(f) < 0) k.push(f); });
+    return k.filter(Boolean);
+  }
+  function inMap(m, ks) { for (var i = 0; i < ks.length; i++) if (m[ks[i]]) return m[ks[i]]; return null; }
   function forms(he, voc) {
-    var pr = null, pa = null, fu = null;
-    try { if (typeof VERB_PRESENT !== 'undefined' && VERB_PRESENT) pr = VERB_PRESENT[voc] || VERB_PRESENT[he] || null; } catch (e) {}
+    var pr = null, pa = null, fu = null, ks = keys(he, voc);
+    try {
+      if (typeof VERB_PRESENT !== 'undefined' && VERB_PRESENT) {
+        if (!VPB) { VPB = {}; for (var k in VERB_PRESENT) VPB[bare(k)] = VERB_PRESENT[k]; }
+        pr = VERB_PRESENT[voc] || VERB_PRESENT[he] || inMap(VPB, ks);
+      }
+    } catch (e) {}
     try {
       if (!CJ) { CJ = {}; if (typeof CONJ !== 'undefined' && Array.isArray(CONJ)) CONJ.forEach(function (v) { if (v && v.i) CJ[bare(v.i)] = v; }); }
-      var v = CJ[bare(voc)] || CJ[bare(he)];
+      var v = inMap(CJ, ks);
       if (v) { pa = (v.a && v.a[0]) || null; fu = (v.u && v.u[0]) || null; if (!pr && v.p) pr = v.p[0] || null; }
     } catch (e) {}
     return (pr || pa || fu) ? { pres: pr, past: pa, fut: fu } : null;
@@ -4012,6 +4034,27 @@ function pickRandom() {
   return state.pool.length ? state.pool.shift() : null;
 }
 
+/* Son auto du quiz : le mot hébreu est prononcé dès qu'il est visible
+   (à la question en hébreu → français, à la réponse en français → hébreu). */
+const quizAutoBtns = document.querySelectorAll('.quiz-auto');
+function quizAutoOn() { return !!(storage.preferences && storage.preferences.quizAudio); }
+function paintQuizAuto() {
+  quizAutoBtns.forEach(b => { b.classList.toggle('on', quizAutoOn()); b.setAttribute('aria-pressed', quizAutoOn() ? 'true' : 'false'); });
+}
+function quizAutoSay() {
+  const w = state.current;
+  if (!quizAutoOn() || !window.HPS || !w) return;
+  setTimeout(() => { if (state.current === w) HPS.speak(HPS.word(w.he, w.heVoc)); }, 150);
+}
+quizAutoBtns.forEach(b => b.addEventListener('click', e => {
+  e.stopPropagation();
+  storage.preferences.quizAudio = !quizAutoOn();
+  saveData(); paintQuizAuto(); b.blur();
+  const quizOn = document.getElementById('quiz-view').style.display !== 'none';
+  if (quizOn && quizAutoOn() && (state.currentDir === 'he-fr' || state.revealed)) quizAutoSay();
+}));
+paintQuizAuto();
+
 function nextQuestion() {
   const word = pickRandom();
   if (!word) { endSeries(); return; }
@@ -4060,6 +4103,7 @@ function nextQuestion() {
   document.getElementById('actions-reveal').style.display = 'flex';
   document.getElementById('actions-judge').style.display = 'none';
   document.querySelector('#quiz-view .quiz-card').classList.remove('revealed');
+  if (dir === 'he-fr') quizAutoSay();
 }
 
 function reveal() {
@@ -4089,6 +4133,7 @@ function reveal() {
   document.getElementById('actions-reveal').style.display = 'none';
   document.getElementById('actions-judge').style.display = 'flex';
   document.querySelector('#quiz-view .quiz-card').classList.add('revealed');
+  if (isHebrew) quizAutoSay();
 }
 
 /* Toute la carte est cliquable : reveal() ressort immediatement si la
@@ -4592,8 +4637,7 @@ refreshGlobalStatsDisplay();
               '<table class="cours-tbl"><tbody>' +
               rows.map(function (e) {
                 var pr = VERB_PRESENT[e[2]] || VERB_PRESENT[e[0]];
-                return '<tr><td class="cours-he">' + esc(e[2] || e[0]) + HPS.btn(HPS.word(e[0], e[2])) +
-                       HPS.formsHtml(e[0], e[2], 'cours-pres') +
+                return '<tr><td class="cours-he">' + esc(e[2] || e[0]) + HPS.btn(e[2] || e[0]) +
                        '</td><td class="cours-fr">' + hlFr(e[1], q) + '</td></tr>';
               }).join('') +
               '</tbody></table></details>';
